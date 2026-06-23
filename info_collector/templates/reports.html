@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-head">
+      <h1>历史日报</h1>
+      <span>{{ reports|length }} 份</span>
+    </div>
+    <div class="report-list">
+      {% for report in reports %}
+        <a class="report-row" href="/reports/{{ report.report_date }}">
+          <strong>{{ report.report_date }}</strong>
+          <span>{{ report.overview[:180] }}{% if report.overview|length > 180 %}...{% endif %}</span>
+          <em>{{ report.item_count }} 条</em>
+        </a>
+      {% else %}
+        <p class="muted">还没有历史日报。</p>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}
+

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="status-strip" aria-label="账号池状态">
+    <div class="status-item">
+      <span>Active</span>
+      <strong>{{ counts.get("active", 0) }}</strong>
+      <small>/ {{ rotation.target_active }}</small>
+    </div>
+    <div class="status-item">
+      <span>Candidate</span>
+      <strong>{{ counts.get("candidate", 0) }}</strong>
+      <small>观察中</small>
+    </div>
+    <div class="status-item">
+      <span>Paused</span>
+      <strong>{{ counts.get("paused", 0) }}</strong>
+      <small>已轮出</small>
+    </div>
+    <div class="status-item wide">
+      <span>轮换</span>
+      <strong>{{ rotation.weekday }} {{ rotation.time }}</strong>
+      <small>最多 {{ rotation.weekly_swap_limit }}</small>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h1>Twitter 账号池</h1>
+      <form method="post" action="/actions/rotate-accounts">
+        <button class="primary" title="立即执行每周账号轮换" type="submit">轮换</button>
+      </form>
+    </div>
+    <div class="account-table-wrap">
+      <table class="account-table">
+        <thead>
+          <tr>
+            <th>账号</th>
+            <th>状态</th>
+            <th>分数</th>
+            <th>有效条目</th>
+            <th>发现</th>
+            <th>最近贡献</th>
+            <th>原因</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for account in accounts %}
+            <tr>
+              <td>
+                <a href="https://x.com/{{ account.username }}" target="_blank" rel="noreferrer">@{{ account.username }}</a>
+              </td>
+              <td><span class="badge {{ account.status }}">{{ account.status }}</span></td>
+              <td>{{ "%.0f"|format(account.score or 0) }}</td>
+              <td>{{ account.post_count }}</td>
+              <td>{{ account.discovery_count }}</td>
+              <td>{{ account.last_seen_at|local_time(settings.app.timezone) }}</td>
+              <td class="reason">{{ account.reason or "" }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="7" class="muted">暂无账号。</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

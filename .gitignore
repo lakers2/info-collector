@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+dist/
+.DS_Store
+.env
+config.toml
+.playwright-cli/
+output/playwright/
+data/*.sqlite3
+data/*.sqlite
+data/*.db
+data/*.db-*
+reports/*.md
+reports/*.html

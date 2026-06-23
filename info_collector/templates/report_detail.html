@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+  {% if report %}
+    <article class="panel report-panel">
+      <div class="panel-head">
+        <h1>{{ report.title }}</h1>
+        <span>{{ report.item_count }} 条</span>
+      </div>
+      <div class="markdown">{{ report.body_markdown|markdown }}</div>
+    </article>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>当日原始信息</h2>
+        <span>{{ items|length }} 条</span>
+      </div>
+      <div class="item-list compact">
+        {% for item in items %}
+          <article class="item-card">
+            <div class="item-meta">
+              <span>{{ item.category }}</span>
+              <span>{{ item.source_name or item.source_id }}</span>
+            </div>
+            <h3>
+              {% if item.url %}
+                <a href="{{ item.url }}" target="_blank" rel="noreferrer">{{ item.title }}</a>
+              {% else %}
+                {{ item.title }}
+              {% endif %}
+            </h3>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% else %}
+    <section class="panel empty">
+      <h1>没有找到这份日报</h1>
+      <a href="/reports">返回历史日报</a>
+    </section>
+  {% endif %}
+{% endblock %}
+

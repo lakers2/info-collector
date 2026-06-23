@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel import-panel">
+    <div class="panel-head">
+      <h1>手动导入</h1>
+      <span>收集箱</span>
+    </div>
+    {% if notice %}
+      <div class="notice">{{ notice }}</div>
+    {% endif %}
+    <form class="import-form" method="post" action="/import">
+      <label>
+        标题
+        <input name="title" required placeholder="文章、推文、newsletter 或笔记标题">
+      </label>
+      <label>
+        链接
+        <input name="url" placeholder="https://">
+      </label>
+      <label>
+        作者/来源
+        <input name="author" placeholder="可选">
+      </label>
+      <label>
+        分类
+        <select name="category">
+          <option value="ai">AI/科技</option>
+          <option value="investment">投资</option>
+          <option value="other">其他</option>
+        </select>
+      </label>
+      <label class="full">
+        正文
+        <textarea name="content" required rows="14" placeholder="粘贴正文、摘要或你的备注"></textarea>
+      </label>
+      <button class="primary" type="submit">导入</button>
+    </form>
+  </section>
+{% endblock %}
+

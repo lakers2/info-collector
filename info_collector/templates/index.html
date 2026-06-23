@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="status-strip" aria-label="运行状态">
+    <div class="status-item">
+      <span>条目</span>
+      <strong>{{ stats.total_items }}</strong>
+      <small>已入库</small>
+    </div>
+    <div class="status-item">
+      <span>日报</span>
+      <strong>{{ stats.total_reports }}</strong>
+      <small>历史简报</small>
+    </div>
+    <div class="status-item wide">
+      <span>最近采集</span>
+      <strong>{{ stats.last_item_at|local_time(settings.app.timezone) }}</strong>
+      <small>{{ settings.app.timezone }}</small>
+    </div>
+  </section>
+
+  <section class="split">
+    <article class="panel report-panel">
+      <div class="panel-head">
+        <h1>今日简报</h1>
+        {% if report %}
+          <a href="/reports/{{ report.report_date }}">{{ report.report_date }}</a>
+        {% else %}
+          <span>{{ today }}</span>
+        {% endif %}
+      </div>
+      {% if report %}
+        <div class="markdown">{{ report.body_markdown|markdown }}</div>
+      {% else %}
+        <div class="empty">
+          <h2>还没有日报</h2>
+          <p>点击右上角“重新采集”生成第一份本地简报。</p>
+        </div>
+      {% endif %}
+    </article>
+
+    <aside class="panel side-panel">
+      <h2>最新信息</h2>
+      <div class="item-list compact">
+        {% for item in items %}
+          <article class="item-card">
+            <div class="item-meta">
+              <span>{{ item.category }}</span>
+              <span>{{ item.source_name or item.source_id }}</span>
+            </div>
+            <h3>
+              {% if item.url %}
+                <a href="{{ item.url }}" target="_blank" rel="noreferrer">{{ item.title }}</a>
+              {% else %}
+                {{ item.title }}
+              {% endif %}
+            </h3>
+          </article>
+        {% else %}
+          <p class="muted">暂无条目。</p>
+        {% endfor %}
+      </div>
+    </aside>
+  </section>
+{% endblock %}

@@ -1,0 +1,244 @@
+[app]
+name = "Info Collector"
+timezone = "Asia/Bangkok"
+data_dir = "data"
+reports_dir = "reports"
+database_path = "data/info_collector.sqlite3"
+port = 8123
+
+[openai]
+model = "gpt-4.1-mini"
+api_key_env = "OPENAI_API_KEY"
+max_items_per_report = 60
+application_layer_ratio = 0.8
+
+[schedule]
+enabled = true
+daily_time = "21:00"
+timezone = "Asia/Shanghai"
+
+[twitter_rotation]
+enabled = true
+weekday = "mon"
+time = "07:45"
+target_active = 50
+weekly_swap_limit = 5
+review_days = 30
+candidate_accounts = [
+  "GoogleAI",
+  "AIatMeta",
+  "MistralAI",
+  "xai",
+  "perplexity_ai",
+  "cursor_ai",
+  "Replit",
+  "LangChain",
+  "llama_index",
+  "wandb",
+  "togethercompute",
+  "FireworksAI_HQ",
+  "GroqInc",
+  "cohere",
+  "StabilityAI",
+  "runwayml",
+  "ollama",
+  "vllm_project",
+  "replicate",
+  "AravSrinivas",
+  "swyx",
+  "simonw",
+  "jeremyphoward",
+  "HamelHusain",
+  "_akhaliq",
+  "emollick",
+  "minchoi",
+  "nearcyan",
+  "abacaj",
+  "cognition",
+  "OpenRouter",
+  "Teknium",
+  "latentspacepod",
+  "mervenoyann",
+  "osanseviero",
+  "_philschmid",
+  "NielsRogge",
+  "jxmnop",
+  "cloneofsimo",
+  "omarsar0",
+]
+
+[notifications]
+enabled = true
+macos = true
+sound = ""
+
+[[sources]]
+id = "hf_papers"
+kind = "hf_papers"
+name = "Hugging Face Daily Papers"
+category = "ai"
+enabled = true
+url = "https://huggingface.co/papers"
+limit = 20
+
+[[sources]]
+id = "x_ai"
+kind = "x_timeline"
+name = "X AI Big V Accounts"
+category = "ai"
+enabled = false
+accounts = [
+  "OpenAI",
+  "AnthropicAI",
+  "GoogleDeepMind",
+  "huggingface",
+  "sama",
+  "karpathy",
+  "gdb",
+  "demishassabis",
+  "AndrewYNg",
+  "ylecun",
+  "fchollet",
+  "DrJimFan",
+  "JeffDean",
+  "hardmaru",
+  "rasbt",
+  "dair_ai",
+  "askalphaxiv",
+  "OfficialLoganK",
+  "rowancheung",
+  "lilianweng",
+  "drfeifei",
+  "ClementDelangue",
+  "NVIDIAAI",
+  "kaifulee",
+  "dotey",
+  "op7418",
+  "dongxi_nlp",
+  "xiaohu",
+  "shao__meng",
+  "karminski3",
+  "lidangzzz",
+]
+max_results = 50
+top_results = 50
+per_account_limit = 4
+lookback_hours = 24
+require_keywords = true
+min_popularity_score = 20
+exclude_low_learning_value = true
+min_learning_value = 1
+exclude_replies = true
+exclude_retweets = true
+bearer_token_env = "X_BEARER_TOKEN"
+keywords = [
+  "ai",
+  "agi",
+  "artificial intelligence",
+  "llm",
+  "gpt",
+  "chatgpt",
+  "claude",
+  "gemini",
+  "grok",
+  "openai",
+  "anthropic",
+  "deepmind",
+  "app",
+  "product",
+  "tool",
+  "workflow",
+  "automation",
+  "cursor",
+  "codex",
+  "claude code",
+  "devin",
+  "replit",
+  "perplexity",
+  "openrouter",
+  "design",
+  "content",
+  "enterprise",
+  "model",
+  "agent",
+  "reasoning",
+  "inference",
+  "training",
+  "fine-tuning",
+  "transformer",
+  "multimodal",
+  "robotics",
+  "gpu",
+  "nvidia",
+  "benchmark",
+  "paper",
+  "arxiv",
+  "prompt",
+  "embedding",
+  "rag",
+  "mcp",
+  "sora",
+  "midjourney",
+  "stable diffusion",
+  "aigc",
+  "人工智能",
+  "大模型",
+  "应用",
+  "产品",
+  "工具",
+  "工作流",
+  "自动化",
+  "智能体",
+  "推理",
+  "训练",
+  "微调",
+  "多模态",
+  "算力",
+  "提示词",
+  "设计",
+  "内容",
+  "企业",
+  "落地",
+  "论文",
+  "机器人",
+  "具身",
+  "开源",
+  "上下文",
+  "编程",
+  "代码",
+]
+
+[[sources]]
+id = "x_investment"
+kind = "x_timeline"
+name = "X Investment Accounts"
+category = "investment"
+enabled = false
+accounts = []
+max_results = 10
+exclude_replies = true
+exclude_retweets = true
+bearer_token_env = "X_BEARER_TOKEN"
+
+[[sources]]
+id = "newsletter_imap"
+kind = "imap"
+name = "Newsletter Email"
+category = "ai"
+enabled = false
+host = "imap.gmail.com"
+port = 993
+mailbox = "INBOX"
+since_days = 2
+limit = 20
+username_env = "NEWSLETTER_EMAIL"
+password_env = "NEWSLETTER_APP_PASSWORD"
+
+[[sources]]
+id = "example_rss"
+kind = "rss"
+name = "Example RSS"
+category = "ai"
+enabled = false
+url = "https://openai.com/news/rss.xml"
+limit = 20

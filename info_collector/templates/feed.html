@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-head">
+      <h1>信息流</h1>
+      <span>{{ items|length }} 条</span>
+    </div>
+    <form class="filters" method="get" action="/feed">
+      <input name="q" value="{{ q }}" placeholder="搜索标题、作者、正文">
+      <select name="category">
+        <option value="">全部分类</option>
+        <option value="ai" {% if category == "ai" %}selected{% endif %}>AI/科技</option>
+        <option value="investment" {% if category == "investment" %}selected{% endif %}>投资</option>
+        <option value="other" {% if category == "other" %}selected{% endif %}>其他</option>
+      </select>
+      <select name="source_id">
+        <option value="">全部来源</option>
+        {% for source in sources %}
+          <option value="{{ source.id }}" {% if source_id == source.id %}selected{% endif %}>{{ source.name }}</option>
+        {% endfor %}
+      </select>
+      <button class="primary" type="submit">筛选</button>
+    </form>
+    {% if error %}
+      <div class="notice warning">{{ error }}</div>
+    {% endif %}
+    <div class="item-list">
+      {% for item in items %}
+        <article class="item-card">
+          <div class="item-meta">
+            <span>{{ item.category }}</span>
+            <span>{{ item.source_name or item.source_id }}</span>
+            <span>{{ item.published_at or item.collected_at }}</span>
+          </div>
+          <h2>
+            {% if item.url %}
+              <a href="{{ item.url }}" target="_blank" rel="noreferrer">{{ item.title }}</a>
+            {% else %}
+              {{ item.title }}
+            {% endif %}
+          </h2>
+          <p>{{ item.content[:420] }}{% if item.content|length > 420 %}...{% endif %}</p>
+          {% if item.author %}
+            <div class="item-author">{{ item.author }}</div>
+          {% endif %}
+        </article>
+      {% else %}
+        <p class="muted">没有匹配条目。</p>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}
+

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="panel">
+    <div class="panel-head">
+      <h1>来源</h1>
+      <span>{{ sources|length }} 个</span>
+    </div>
+    <div class="source-grid">
+      {% for source in sources %}
+        <article class="source-card">
+          <div class="source-title">
+            <h2>{{ source.name }}</h2>
+            <span class="{% if source.enabled %}ok{% else %}off{% endif %}">
+              {% if source.enabled %}启用{% else %}停用{% endif %}
+            </span>
+          </div>
+          <dl>
+            <div><dt>ID</dt><dd>{{ source.id }}</dd></div>
+            <div><dt>类型</dt><dd>{{ source.kind }}</dd></div>
+            <div><dt>分类</dt><dd>{{ source.category }}</dd></div>
+            <div><dt>最近成功</dt><dd>{{ source.last_success_at or "暂无" }}</dd></div>
+          </dl>
+          {% if source.last_error %}
+            <p class="source-error">{{ source.last_error }}</p>
+          {% endif %}
+        </article>
+      {% else %}
+        <p class="muted">还没有配置来源。</p>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}
+
