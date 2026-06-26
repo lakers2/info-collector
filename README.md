@@ -36,8 +36,8 @@ http://127.0.0.1:8123
 ## 在另一台 Mac 上运行
 
 ```bash
-git clone <your-github-repo-url>
-cd info_collector
+git clone https://github.com/lakers2/info-collector.git
+cd info-collector
 uv sync --extra dev
 cp config.example.toml config.toml
 uv run python -m info_collector.cli init-db
