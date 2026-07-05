@@ -11,7 +11,7 @@ from .collectors import collect_source
 from .config import Settings, load_settings
 from .db import Database
 from .layers import layer_counts, select_report_items
-from .notifier import notify_daily_report
+from .notifier import notify_daily_report, notify_twitter_payment_required
 from .summarizer import ReportDraft, build_daily_report
 from .types import CollectedItem
 
@@ -54,6 +54,8 @@ async def run_collection(settings: Settings | None = None) -> CollectionStats:
             message = f"{type(exc).__name__}: {exc}"
             stats.errors[source.id] = message
             db.record_source_error(source.id, message)
+            if _is_twitter_payment_required(source.kind, message):
+                notify_twitter_payment_required(settings, source_name=source.name)
             continue
         inserted = _insert_items(db, collected)
         stats.inserted += inserted
@@ -128,3 +130,10 @@ def _insert_items(db: Database, items: list[CollectedItem]) -> int:
         else:
             db.update_item_metadata(item)
     return inserted
+
+
+def _is_twitter_payment_required(source_kind: str, message: str) -> bool:
+    if source_kind != "x_timeline":
+        return False
+    normalized = message.lower()
+    return "402" in normalized or "payment required" in normalized

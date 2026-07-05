@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -13,7 +14,8 @@ from ..types import CollectedItem
 from .common import compact_text, parse_datetime
 
 
-X_API_BASE = "https://api.x.com/2"
+X_MCP_ENDPOINT = "https://api.x.com/mcp"
+X_MCP_PROTOCOL_VERSION = "2025-06-18"
 
 DEFAULT_AI_KEYWORDS = [
     "ai",
@@ -118,7 +120,12 @@ async def collect_x_timeline(source: SourceConfig) -> list[CollectedItem]:
     if _as_bool(source.options.get("exclude_retweets", True)):
         exclude.append("retweets")
 
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": X_MCP_PROTOCOL_VERSION,
+    }
     items: list[CollectedItem] = []
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=30, headers=headers) as client:
@@ -133,6 +140,9 @@ async def collect_x_timeline(source: SourceConfig) -> list[CollectedItem]:
                 tweets = await _get_tweets(client, user["id"], max_results, exclude, start_time)
             except httpx.HTTPStatusError as exc:
                 errors.append(f"@{clean_username}: HTTP {exc.response.status_code}")
+                continue
+            except XCollectorError as exc:
+                errors.append(f"@{clean_username}: {exc}")
                 continue
             includes = tweets.get("includes", {})
             users_by_id = {item["id"]: item for item in includes.get("users", [])}
@@ -184,28 +194,90 @@ async def collect_x_timeline(source: SourceConfig) -> list[CollectedItem]:
     return _cap_results(items, top_results=top_results, per_account_limit=per_account_limit)
 
 
-async def _get_user(client: httpx.AsyncClient, username: str) -> dict[str, Any]:
-    response = await client.get(
-        f"{X_API_BASE}/users/by/username/{username}",
-        params={"user.fields": "username,name,verified"},
-    )
-    response.raise_for_status()
-    payload = response.json()
-    if "data" not in payload:
-        raise XCollectorError(f"Could not resolve X user @{username}: {payload}")
-    return payload["data"]
+async def _call_x_mcp_tool(client: httpx.AsyncClient, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    last_error: XCollectorError | None = None
+    for attempt in range(2):
+        response = await client.post(
+            X_MCP_ENDPOINT,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            },
+        )
+        response.raise_for_status()
+        try:
+            return _decode_x_mcp_tool_response(name, response.text)
+        except XCollectorError as exc:
+            last_error = exc
+            if attempt == 0 and "invalid JSON" in str(exc):
+                continue
+            raise
+    raise last_error or XCollectorError(f"X MCP tool {name} failed")
+
+
+def _decode_x_mcp_tool_response(name: str, response_text: str) -> dict[str, Any]:
+    payload = _parse_mcp_response(response_text)
+    result = payload.get("result") or {}
+    content = result.get("content") or []
+    text = ""
+    for item in content:
+        if isinstance(item, dict) and item.get("type") == "text":
+            text = str(item.get("text") or "")
+            break
+    if not text:
+        raise XCollectorError(f"X MCP tool {name} returned no text content")
+    try:
+        tool_payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise XCollectorError(f"X MCP tool {name} returned invalid JSON: {exc}") from exc
+    if result.get("isError"):
+        detail = tool_payload.get("detail") or tool_payload.get("title") or tool_payload
+        raise XCollectorError(str(detail))
+    return tool_payload
+
+
+def _parse_mcp_response(text: str) -> dict[str, Any]:
+    stripped = text.strip()
+    events = _mcp_data_events(stripped)
+    if not events and stripped.startswith("{"):
+        events = [stripped]
+    if not events:
+        raise XCollectorError("X MCP response did not include JSON-RPC data")
+    for event in reversed(events):
+        try:
+            return json.loads(event)
+        except json.JSONDecodeError:
+            continue
+    raise XCollectorError("X MCP response included invalid JSON-RPC data")
+
+
+def _mcp_data_events(text: str) -> list[str]:
+    events: list[str] = []
+    current: list[str] = []
+    for line in text.splitlines():
+        if not line:
+            if current:
+                events.append("\n".join(current))
+                current = []
+            continue
+        if line.startswith("data:"):
+            current.append(line.removeprefix("data:").strip())
+    if current:
+        events.append("\n".join(current))
+    return events
 
 
 async def _get_users(client: httpx.AsyncClient, usernames: list[str]) -> dict[str, dict[str, Any]]:
-    response = await client.get(
-        f"{X_API_BASE}/users/by",
-        params={
+    payload = await _call_x_mcp_tool(
+        client,
+        "get_users_by_usernames",
+        {
             "usernames": ",".join(usernames),
             "user.fields": "username,name,verified,verified_type,public_metrics",
         },
     )
-    response.raise_for_status()
-    payload = response.json()
     users = payload.get("data") or []
     if not users:
         raise XCollectorError(f"Could not resolve X users: {payload}")
@@ -219,19 +291,18 @@ async def _get_tweets(
     exclude: list[str],
     start_time: datetime,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {
+    arguments: dict[str, Any] = {
+        "id": user_id,
         "max_results": max_results,
-        "tweet.fields": "created_at,public_metrics,entities,conversation_id,referenced_tweets,author_id,attachments",
+        "post.fields": "created_at,public_metrics,entities,conversation_id,referenced_tweets,author_id,attachments",
         "expansions": "author_id,attachments.media_keys",
         "media.fields": "type,url,preview_image_url,alt_text,width,height",
         "user.fields": "username,name,verified",
         "start_time": _x_time(start_time),
     }
     if exclude:
-        params["exclude"] = ",".join(exclude)
-    response = await client.get(f"{X_API_BASE}/users/{user_id}/tweets", params=params)
-    response.raise_for_status()
-    return response.json()
+        arguments["exclude"] = ",".join(exclude)
+    return await _call_x_mcp_tool(client, "get_users_posts", arguments)
 
 
 def _tweet_title(text: str, username: str) -> str:
@@ -286,7 +357,7 @@ def _keyword_in_text(lowered_text: str, lowered_keyword: str) -> bool:
 
 def _popularity_score(metrics: dict[str, Any]) -> int:
     likes = int(metrics.get("like_count") or 0)
-    reposts = int(metrics.get("retweet_count") or 0)
+    reposts = int(metrics.get("retweet_count") or metrics.get("repost_count") or 0)
     replies = int(metrics.get("reply_count") or 0)
     quotes = int(metrics.get("quote_count") or 0)
     return likes + reposts * 2 + quotes * 3 + replies

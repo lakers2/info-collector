@@ -8,8 +8,12 @@ dist/
 config.toml
 .playwright-cli/
 output/playwright/
+data/
+reports/
 data/*.sqlite3
+data/*.sqlite3-*
 data/*.sqlite
+data/*.sqlite-*
 data/*.db
 data/*.db-*
 reports/*.md

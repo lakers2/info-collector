@@ -1,6 +1,13 @@
 from datetime import datetime, timezone
 
-from info_collector.collectors.x_api import _cap_results, _matched_keywords, _media_for_tweet, _popularity_score, _x_time
+from info_collector.collectors.x_api import (
+    _cap_results,
+    _matched_keywords,
+    _media_for_tweet,
+    _parse_mcp_response,
+    _popularity_score,
+    _x_time,
+)
 from info_collector.types import CollectedItem
 
 
@@ -24,6 +31,39 @@ def test_popularity_score_weights_reposts_and_quotes():
     )
 
     assert score == 29
+
+
+def test_popularity_score_accepts_mcp_repost_count():
+    score = _popularity_score(
+        {
+            "like_count": 10,
+            "repost_count": 4,
+            "quote_count": 3,
+            "reply_count": 2,
+        }
+    )
+
+    assert score == 29
+
+
+def test_parse_mcp_response_reads_sse_data():
+    payload = _parse_mcp_response(
+        'event: message\n'
+        'data: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}\n\n'
+    )
+
+    assert payload["result"]["content"][0]["text"] == "{}"
+
+
+def test_parse_mcp_response_uses_last_valid_sse_event():
+    payload = _parse_mcp_response(
+        'event: ping\n'
+        'data: not-json\n\n'
+        'event: message\n'
+        'data: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n'
+    )
+
+    assert payload["result"]["ok"] is True
 
 
 def test_x_time_uses_utc_without_microseconds():

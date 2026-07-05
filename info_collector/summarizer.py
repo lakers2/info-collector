@@ -74,7 +74,7 @@ async def _build_with_openai(
 
 要求：
 - 使用 Markdown。
-- “今日总览”要让读者一眼知道今天具体有什么新东西：每个主题先给一句判断，再列 2-3 个具体事件/观点/source。不要只写方向口号，也不要把标题硬拼成一长句。
+- “今日总览”要让读者一眼知道今天具体发生了什么。每条都必须包含：谁发布/提出、具体事件或观点、它影响什么工作流/产品/市场、为什么值得看。不要只写方向口号，也不要只写“出现产品或功能更新”这类抽象判断。
 - 主题明显偏应用层，应用层和模型层大约 8:2。应用层包括产品、工具、工作流、Agent 落地、编程/设计/企业采用；模型层只保留高信号论文、训练、评测、架构变化。
 - 分区包含：AI/科技、投资/市场、值得细读、风险与待确认、来源索引。
 - 每条结论后必须带来源编号，例如 [S3] 或 [S2][S5]。
@@ -120,13 +120,10 @@ def _build_offline(report_date: date, items: list[dict[str, Any]]) -> ReportDraf
         f"{counts['model']} 条模型/论文。"
     )
     lines.append("- **筛选依据**：按热度、学习价值、影响面和跨来源共振综合排序；纯 demo、梗和缺少上下文的信息会降权或过滤。")
-    overview_points = _overview_item_bullets(indexed_items, limit=10)
+    overview_points = _overview_item_bullets(indexed_items, limit=10, include_media=True)
+    overview_text_points = _overview_item_bullets(indexed_items, limit=6, include_media=False)
     for point in overview_points:
         lines.append(point)
-
-    media_html = _media_section(indexed_items)
-    if media_html:
-        lines.extend(["", "## 原始图表/图片", media_html])
 
     lines.extend(["", "## AI/科技"])
     _append_topic_section(lines, ai_topics)
@@ -156,7 +153,7 @@ def _build_offline(report_date: date, items: list[dict[str, Any]]) -> ReportDraf
     body = "\n".join(lines) + "\n"
     return ReportDraft(
         title=title,
-        overview="\n".join(overview_points[:6]),
+        overview="\n".join(overview_text_points),
         body_markdown=body,
         raw={"mode": "offline", "topics": [topic["label"] for topic in all_topics], "ai_layer_counts": counts},
     )
@@ -401,7 +398,12 @@ def _overview_points(
     return [_single_item_takeaway(idx, item) for idx, item in indexed_items[:4]]
 
 
-def _overview_item_bullets(indexed_items: list[tuple[int, dict[str, Any]]], *, limit: int) -> list[str]:
+def _overview_item_bullets(
+    indexed_items: list[tuple[int, dict[str, Any]]],
+    *,
+    limit: int,
+    include_media: bool = False,
+) -> list[str]:
     selected: list[tuple[int, dict[str, Any]]] = []
     author_counts: dict[str, int] = {}
     model_count = 0
@@ -420,15 +422,61 @@ def _overview_item_bullets(indexed_items: list[tuple[int, dict[str, Any]]], *, l
             model_count += 1
         if len(selected) >= limit:
             break
-    return [_overview_item_bullet(idx, item) for idx, item in selected]
+    return [_overview_item_bullet(idx, item, include_media=include_media) for idx, item in selected]
 
 
-def _overview_item_bullet(idx: int, item: dict[str, Any]) -> str:
+def _overview_item_bullet(idx: int, item: dict[str, Any], *, include_media: bool = False) -> str:
     headline = _item_headline(item)
     source = _source_label(item)
+    event = _event_summary(item)
     insight = _item_understanding(item)
     media_note = "（原始 source 带图/视频）" if _item_media(item) else ""
-    return f"- **{headline}**：{source}，{insight}{media_note}。{_source_ref(idx)}"
+    if event:
+        line = f"- **{headline}**：{source} 这条讲的是：{event}。{insight}{media_note}。{_source_ref(idx)}"
+    else:
+        line = f"- **{headline}**：{source}，{insight}{media_note}。{_source_ref(idx)}"
+    if include_media:
+        inline_media = _inline_media_section(idx, item)
+        if inline_media:
+            return f"{line}\n\n{inline_media}"
+    return line
+
+
+def _event_summary(item: dict[str, Any]) -> str:
+    content = _clean_event_text(str(item.get("content") or ""))
+    title = _clean_event_text(str(item.get("title") or ""))
+    if content and title and content.lower().startswith(title.lower()):
+        value = content
+    elif content and (not title or len(content) >= len(title)):
+        value = content
+    else:
+        value = title
+    if not value or value == "(untitled)":
+        return ""
+    return _trim_sentence(_first_event_clauses(value), width=180)
+
+
+def _clean_event_text(value: str) -> str:
+    value = html.unescape(value)
+    value = re.sub(r"https?://\S+", "", value)
+    value = re.sub(r"\bpic\.twitter\.com/\S+", "", value)
+    value = re.sub(r"\s+", " ", value).strip()
+    value = value.strip(" -—:：。.!！?？；;、，,👇")
+    return value
+
+
+def _first_event_clauses(value: str) -> str:
+    parts = [part.strip() for part in re.split(r"(?<=[。！？!?])\s+|(?<=[。！？!?])|(?<=\.)\s+", value) if part.strip()]
+    if not parts:
+        return value
+    selected: list[str] = []
+    length = 0
+    for part in parts:
+        selected.append(part)
+        length += len(part)
+        if length >= 110 or len(selected) >= 2:
+            break
+    return " ".join(selected)
 
 
 def _item_topic_label(item: dict[str, Any]) -> str:
@@ -741,7 +789,21 @@ def _why_read(item: dict[str, Any]) -> str:
     return f"{insight}；适合点开看上下文和证据。"
 
 
+def _inline_media_section(idx: int, item: dict[str, Any]) -> str:
+    cards = _media_cards([(idx, item)], limit=4)
+    if not cards:
+        return ""
+    return '<div class="media-grid inline-media-grid">\n' + "\n".join(cards) + "\n</div>"
+
+
 def _media_section(indexed_items: list[tuple[int, dict[str, Any]]]) -> str:
+    cards = _media_cards(indexed_items, limit=6)
+    if not cards:
+        return ""
+    return '<div class="media-grid">\n' + "\n".join(cards) + "\n</div>"
+
+
+def _media_cards(indexed_items: list[tuple[int, dict[str, Any]]], *, limit: int) -> list[str]:
     cards: list[str] = []
     seen: set[str] = set()
     for idx, item in indexed_items:
@@ -763,11 +825,9 @@ def _media_section(indexed_items: list[tuple[int, dict[str, Any]]]) -> str:
                     ]
                 )
             )
-            if len(cards) >= 6:
-                return '<div class="media-grid">\n' + "\n".join(cards) + "\n</div>"
-    if not cards:
-        return ""
-    return '<div class="media-grid">\n' + "\n".join(cards) + "\n</div>"
+            if len(cards) >= limit:
+                return cards
+    return cards
 
 
 def _item_media(item: dict[str, Any]) -> list[dict[str, Any]]:

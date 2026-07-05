@@ -17,6 +17,17 @@ def notify_daily_report(settings: Settings, *, item_count: int) -> None:
         )
 
 
+def notify_twitter_payment_required(settings: Settings, *, source_name: str) -> None:
+    if not settings.notifications.enabled:
+        return
+    if settings.notifications.macos and platform.system() == "Darwin":
+        _notify_macos(
+            title=settings.app.name,
+            message=f"{source_name} 采集失败：X API 需要充值或升级套餐。",
+            sound=settings.notifications.sound,
+        )
+
+
 def _notify_macos(*, title: str, message: str, sound: str | None) -> None:
     script = f"display notification {_quote(message)} with title {_quote(title)}"
     if sound:
@@ -29,4 +40,3 @@ def _notify_macos(*, title: str, message: str, sound: str | None) -> None:
 
 def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-

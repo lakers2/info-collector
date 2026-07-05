@@ -1,64 +1,605 @@
 {% extends "base.html" %}
 {% block content %}
-  <section class="status-strip" aria-label="运行状态">
-    <div class="status-item">
-      <span>条目</span>
-      <strong>{{ stats.total_items }}</strong>
-      <small>已入库</small>
-    </div>
-    <div class="status-item">
-      <span>日报</span>
-      <strong>{{ stats.total_reports }}</strong>
-      <small>历史简报</small>
-    </div>
-    <div class="status-item wide">
-      <span>最近采集</span>
-      <strong>{{ stats.last_item_at|local_time(settings.app.timezone) }}</strong>
-      <small>{{ settings.app.timezone }}</small>
-    </div>
-  </section>
+  <section class="tinder-shell" aria-label="Info Match">
+    <main class="tinder-phone" id="appRoot">
+      <section class="app-screen screen-cards active" data-screen="cards" aria-label="Cards">
+        <header class="app-topbar">
+          <div class="app-mark">
+            <span></span>
+            <strong>Discover</strong>
+          </div>
+          <form method="post" action="/actions/daily">
+            <button class="refresh-pill" type="submit">Collect</button>
+          </form>
+        </header>
 
-  <section class="split">
-    <article class="panel report-panel">
-      <div class="panel-head">
-        <h1>今日简报</h1>
-        {% if report %}
-          <a href="/reports/{{ report.report_date }}">{{ report.report_date }}</a>
-        {% else %}
-          <span>{{ today }}</span>
-        {% endif %}
-      </div>
-      {% if report %}
-        <div class="markdown">{{ report.body_markdown|markdown }}</div>
-      {% else %}
-        <div class="empty">
-          <h2>还没有日报</h2>
-          <p>点击右上角“重新采集”生成第一份本地简报。</p>
+        <div class="deck-shell" id="deckFrame">
+          <div class="deck-empty-state" id="deckEmpty" hidden>
+            <strong>No more cards</strong>
+            <span>New signals will appear after the next collection run.</span>
+          </div>
         </div>
-      {% endif %}
-    </article>
 
-    <aside class="panel side-panel">
-      <h2>最新信息</h2>
-      <div class="item-list compact">
-        {% for item in items %}
-          <article class="item-card">
-            <div class="item-meta">
-              <span>{{ item.category }}</span>
-              <span>{{ item.source_name or item.source_id }}</span>
-            </div>
-            <h3>
-              {% if item.url %}
-                <a href="{{ item.url }}" target="_blank" rel="noreferrer">{{ item.title }}</a>
-              {% else %}
-                {{ item.title }}
-              {% endif %}
-            </h3>
-          </article>
-        {% else %}
-          <p class="muted">暂无条目。</p>
-        {% endfor %}
+        <div class="round-actions" aria-label="Card actions">
+          <button class="round-button rewind" id="rewindButton" type="button" aria-label="Rewind">↺</button>
+          <button class="round-button nope" id="skipButton" type="button" aria-label="Pass">×</button>
+          <button class="round-button comic" id="comicButton" type="button" aria-label="Create comic job">▦</button>
+          <button class="round-button like" id="likeButton" type="button" aria-label="Like">♥</button>
+        </div>
+        <div class="deck-error" id="deckError" role="status"></div>
+      </section>
+
+      <section class="app-screen screen-profile" data-screen="profile" aria-label="Profile">
+        <header class="screen-header">
+          <button class="back-button" data-target-screen="cards" type="button" aria-label="Back">‹</button>
+          <strong>Profile</strong>
+          <span id="profileHeaderMeta"></span>
+        </header>
+        <div class="profile-screen-body" id="profileRoot"></div>
+      </section>
+
+      <section class="app-screen screen-matches" data-screen="matches" aria-label="Matches">
+        <header class="screen-header">
+          <button class="back-button" data-target-screen="cards" type="button" aria-label="Back">‹</button>
+          <strong>Matches</strong>
+          <span><span id="matchCount">{{ swipe_state.companies|length }}</span></span>
+        </header>
+        <div class="match-screen-list" id="matchList"></div>
+      </section>
+
+      <section class="app-screen screen-chat" data-screen="chat" aria-label="Chat">
+        <header class="screen-header">
+          <button class="back-button" data-target-screen="matches" type="button" aria-label="Back">‹</button>
+          <strong id="chatTitle">Company</strong>
+          <span>Agent</span>
+        </header>
+        <div class="chat-screen-body" id="chatRoot"></div>
+      </section>
+
+      <nav class="app-bottom-nav" aria-label="Main navigation">
+        <button class="nav-item" data-target-screen="profile" type="button">
+          <span>◎</span>
+          <strong>Profile</strong>
+        </button>
+        <button class="nav-item active" data-target-screen="cards" type="button">
+          <span>◆</span>
+          <strong>Cards</strong>
+        </button>
+        <button class="nav-item" data-target-screen="matches" type="button">
+          <span>●</span>
+          <strong>Match</strong>
+        </button>
+      </nav>
+
+      <div class="match-modal" id="matchModal" hidden>
+        <div class="match-modal-card">
+          <button class="modal-close" id="closeMatchModal" type="button" aria-label="Close">×</button>
+          <span class="match-glow"></span>
+          <h2>It's a Match</h2>
+          <p id="matchModalText"></p>
+          <div class="modal-actions">
+            <button class="primary" id="openMatchedChat" type="button">Message</button>
+            <button id="continueSwiping" type="button">Keep swiping</button>
+          </div>
+        </div>
       </div>
+    </main>
+
+    <aside class="desktop-links" aria-label="Admin links">
+      <a href="/feed">Feed</a>
+      <a href="/reports">Reports</a>
+      <a href="/sources">Sources</a>
+      <a href="/accounts">Accounts</a>
     </aside>
   </section>
+
+  <script>
+    const initialState = {{ swipe_state|tojson }};
+    const cards = Array.isArray(initialState.cards) ? initialState.cards : [];
+    const companies = new Map((initialState.companies || []).map((company) => [company.key, company]));
+    let cardIndex = 0;
+    let selectedCompanyKey = (initialState.companies && initialState.companies[0]?.key) || "";
+    let activeScreen = "cards";
+    let busy = false;
+    let lastMatchKey = "";
+    const comicRequests = new Set();
+    const comicSessionFailures = new Set();
+
+    const screens = Array.from(document.querySelectorAll(".app-screen"));
+    const navItems = Array.from(document.querySelectorAll(".nav-item"));
+    const deckFrame = document.getElementById("deckFrame");
+    const deckEmpty = document.getElementById("deckEmpty");
+    const deckError = document.getElementById("deckError");
+    const matchCount = document.getElementById("matchCount");
+    const matchList = document.getElementById("matchList");
+    const profileRoot = document.getElementById("profileRoot");
+    const profileHeaderMeta = document.getElementById("profileHeaderMeta");
+    const chatRoot = document.getElementById("chatRoot");
+    const chatTitle = document.getElementById("chatTitle");
+    const rewindButton = document.getElementById("rewindButton");
+    const skipButton = document.getElementById("skipButton");
+    const likeButton = document.getElementById("likeButton");
+    const comicButton = document.getElementById("comicButton");
+    const matchModal = document.getElementById("matchModal");
+    const matchModalText = document.getElementById("matchModalText");
+    const openMatchedChat = document.getElementById("openMatchedChat");
+    const continueSwiping = document.getElementById("continueSwiping");
+    const closeMatchModal = document.getElementById("closeMatchModal");
+
+    function escapeHtml(value) {
+      return String(value || "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function currentCard() {
+      return cards[cardIndex] || null;
+    }
+
+    function showScreen(name) {
+      activeScreen = name;
+      screens.forEach((screen) => screen.classList.toggle("active", screen.dataset.screen === name));
+      navItems.forEach((item) => item.classList.toggle("active", item.dataset.targetScreen === name));
+      if (name === "profile") renderProfile();
+      if (name === "matches") renderMatches();
+      if (name === "chat") renderChat();
+    }
+
+    function renderDeck() {
+      deckFrame.querySelectorAll(".tinder-card").forEach((node) => node.remove());
+      const card = currentCard();
+      const nextCard = cards[cardIndex + 1] || null;
+      deckEmpty.hidden = Boolean(card);
+      setButtonsEnabled(Boolean(card) && !busy);
+
+      if (nextCard) {
+        const nextNode = document.createElement("article");
+        nextNode.className = "tinder-card tinder-card-next";
+        nextNode.innerHTML = cardMarkup(nextCard);
+        deckFrame.prepend(nextNode);
+      }
+      if (!card) return;
+
+      const node = document.createElement("article");
+      node.className = "tinder-card";
+      node.dataset.cardId = card.id;
+      node.innerHTML = cardMarkup(card);
+      deckFrame.prepend(node);
+      bindDrag(node);
+      window.setTimeout(() => ensureComicForCard(card), 0);
+    }
+
+    function setButtonsEnabled(enabled) {
+      skipButton.disabled = !enabled;
+      likeButton.disabled = !enabled;
+      comicButton.disabled = !enabled;
+      rewindButton.disabled = cardIndex === 0 || busy;
+    }
+
+    function cardMarkup(card) {
+      const media = Array.isArray(card.media) ? card.media : [];
+      const comicImages = Array.isArray(card.comic?.images) ? card.comic.images : [];
+      const visual = comicImages.length
+        ? generatedComic(comicImages, card.company?.name || "Signal")
+        : media.length
+        ? `<img src="${escapeHtml(media[0].url)}" alt="${escapeHtml(media[0].alt || card.title)}">`
+        : comicPreview(card.storyboard || [], card.company?.name || "Signal");
+      const comicStatus = card.comicLoading
+        ? `<div class="comic-loading-pill">Generating comic</div>`
+        : card.comic?.status === "failed"
+        ? `<div class="comic-loading-pill failed">Comic failed</div>`
+        : "";
+      const metrics = card.metrics || {};
+      const source = card.url
+        ? `<a href="${escapeHtml(card.url)}" target="_blank" rel="noreferrer">${escapeHtml(card.source)}</a>`
+        : escapeHtml(card.source);
+      return `
+        <div class="swipe-stamp stamp-like">LIKE</div>
+        <div class="swipe-stamp stamp-nope">NOPE</div>
+        <div class="card-visual">${visual}${comicStatus}</div>
+        <div class="card-shade"></div>
+        <div class="card-content">
+          <div class="card-title-line">
+            <h2>${escapeHtml(card.company?.name || "Unknown")}</h2>
+            <span>${escapeHtml(card.category || "AI")}</span>
+          </div>
+          <h3>${escapeHtml(card.title)}</h3>
+          <p>${escapeHtml(card.content)}</p>
+          <div class="card-chips">
+            <span>${source}</span>
+            <span>${escapeHtml(card.time || "")}</span>
+            <span>${Number(metrics.likes || 0).toLocaleString()} likes</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function comicPreview(storyboard, name) {
+      const frames = storyboard.slice(0, 3).map((frame) => `
+        <div class="comic-panel">
+          <span>${escapeHtml(frame.label)}</span>
+          <strong>${escapeHtml(frame.title)}</strong>
+        </div>
+      `).join("");
+      return `
+        <div class="comic-cover">
+          <div class="comic-cover-head">${escapeHtml(name)}</div>
+          <div class="comic-panel-grid">${frames}</div>
+        </div>
+      `;
+    }
+
+    function generatedComic(images, name) {
+      return `
+        <div class="generated-comic-cover">
+          <div class="generated-comic-head">${escapeHtml(name)}</div>
+          <div class="generated-comic-grid">
+            ${images.slice(0, 3).map((image, index) => `
+              <figure>
+                <img src="${escapeHtml(image.local_url || image.url)}" alt="${escapeHtml(image.title || `Panel ${index + 1}`)}">
+                <figcaption>${escapeHtml(image.label || `0${index + 1}`)} · ${escapeHtml(image.title || "")}</figcaption>
+              </figure>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    function bindDrag(node) {
+      let startX = 0;
+      let startY = 0;
+      let currentX = 0;
+      let currentY = 0;
+      let active = false;
+
+      node.addEventListener("pointerdown", (event) => {
+        if (busy) return;
+        active = true;
+        startX = event.clientX;
+        startY = event.clientY;
+        currentX = startX;
+        currentY = startY;
+        node.setPointerCapture(event.pointerId);
+        node.classList.add("dragging");
+      });
+
+      node.addEventListener("pointermove", (event) => {
+        if (!active) return;
+        currentX = event.clientX;
+        currentY = event.clientY;
+        const deltaX = currentX - startX;
+        const deltaY = currentY - startY;
+        const rotate = Math.max(Math.min(deltaX / 16, 14), -14);
+        node.style.transform = `translate(${deltaX}px, ${deltaY}px) rotate(${rotate}deg)`;
+        node.dataset.intent = deltaX > 40 ? "like" : deltaX < -40 ? "skip" : "";
+      });
+
+      node.addEventListener("pointerup", () => {
+        if (!active) return;
+        active = false;
+        node.classList.remove("dragging");
+        const delta = currentX - startX;
+        if (delta > 92) {
+          swipe("interested");
+        } else if (delta < -92) {
+          swipe("skipped");
+        } else {
+          node.style.transform = "";
+          node.dataset.intent = "";
+        }
+      });
+    }
+
+    async function swipe(decision) {
+      const card = currentCard();
+      if (!card || busy) return;
+      busy = true;
+      deckError.textContent = "";
+      setButtonsEnabled(false);
+
+      const node = deckFrame.querySelector(".tinder-card:not(.tinder-card-next)");
+      if (node) node.classList.add(decision === "interested" ? "fly-right" : "fly-left");
+
+      try {
+        const response = await fetch("/api/swipes", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({item_id: card.id, decision}),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        if (result.company) {
+          companies.set(result.company.key, result.company);
+          selectedCompanyKey = result.company.key;
+          if (result.is_new_match) showMatchModal(result.company);
+        }
+        cardIndex += 1;
+        renderMatches();
+        renderProfile();
+        window.setTimeout(() => {
+          busy = false;
+          renderDeck();
+        }, 180);
+      } catch (error) {
+        deckError.textContent = "Save failed.";
+        busy = false;
+        if (node) {
+          node.classList.remove("fly-left", "fly-right");
+          node.style.transform = "";
+        }
+        renderDeck();
+      }
+    }
+
+    async function createComicJob() {
+      const card = currentCard();
+      if (!card) return;
+      await ensureComicForCard(card, {manual: true, retryFailed: true});
+    }
+
+    async function ensureComicForCard(card, options = {}) {
+      const manual = Boolean(options.manual);
+      const retryFailed = Boolean(options.retryFailed);
+      if (!card) return;
+      if (card.comic?.status === "completed") {
+        if (manual) deckError.textContent = "Comic ready.";
+        return;
+      }
+      if (card.comic?.status === "failed" && comicSessionFailures.has(card.id) && !retryFailed) return;
+      if (comicRequests.has(card.id)) return;
+      comicRequests.add(card.id);
+      card.comicLoading = true;
+      deckError.textContent = "";
+      if (manual) deckError.textContent = "Generating comic...";
+      if (card.id === currentCard()?.id) renderDeck();
+      try {
+        const response = await fetch(`/api/cards/${encodeURIComponent(card.id)}/comic`, {method: "POST"});
+        const job = await response.json().catch(() => null);
+        if (!response.ok) {
+          if (job) {
+            card.comicJob = job;
+            card.comic = job;
+          }
+          throw new Error(job?.error || "comic job failed");
+        }
+        card.comicJob = job;
+        card.comic = job;
+        comicSessionFailures.delete(card.id);
+        if (manual || card.id === currentCard()?.id) deckError.textContent = job.status === "completed" ? "Comic ready." : `Comic ${job.status}`;
+      } catch (error) {
+        if (!card.comic) card.comic = {status: "failed", error: String(error?.message || error)};
+        comicSessionFailures.add(card.id);
+        if (manual || card.id === currentCard()?.id) deckError.textContent = "Comic job failed.";
+      } finally {
+        card.comicLoading = false;
+        comicRequests.delete(card.id);
+        if (card.id === currentCard()?.id) renderDeck();
+      }
+    }
+
+    function renderProfile() {
+      const card = currentCard();
+      const company = (card?.company?.key ? companies.get(card.company.key) : null) || temporaryProfileFromCard(card) || companies.get(selectedCompanyKey);
+      if (!company) {
+        profileHeaderMeta.textContent = "";
+        profileRoot.innerHTML = `<div class="empty-screen">No company selected.</div>`;
+        return;
+      }
+      profileHeaderMeta.textContent = `${company.itemCount || company.updates?.length || 1} updates`;
+      const updates = Array.isArray(company.updates) && company.updates.length ? company.updates : company.previewUpdates || [];
+      const notes = Array.isArray(company.notes) ? company.notes : [];
+      profileRoot.innerHTML = `
+        <div class="profile-hero">
+          <span>${escapeHtml(initials(company.name))}</span>
+          <h1>${escapeHtml(company.name)}</h1>
+          <p>${escapeHtml(company.summary || company.latestTitle || "No summary yet.")}</p>
+        </div>
+        <section class="profile-block">
+          <h2>Agent Notes</h2>
+          ${notes.length ? notes.map(noteMarkup).join("") : `<p class="muted">AI answers will be saved here as profile notes.</p>`}
+        </section>
+        <section class="profile-block">
+          <h2>Signals</h2>
+          <div class="profile-timeline">
+            ${updates.length ? updates.map(updateMarkup).join("") : `<p class="muted">No matched signals yet.</p>`}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderMatches() {
+      const list = Array.from(companies.values());
+      matchCount.textContent = String(list.length);
+      if (!list.length) {
+        matchList.innerHTML = `<div class="empty-screen">No matches yet. Swipe right to build your company pool.</div>`;
+        return;
+      }
+      matchList.innerHTML = list.map((company) => `
+        <button class="match-card ${company.key === selectedCompanyKey ? "active" : ""}" data-company-key="${escapeHtml(company.key)}" type="button">
+          <span>${escapeHtml(initials(company.name))}</span>
+          <strong>${escapeHtml(company.name)}</strong>
+          <small>${escapeHtml(company.itemCount || 0)} updates · ${escapeHtml(company.updatedAt || "")}</small>
+          <em>${escapeHtml(company.summary || company.latestTitle || "Open agent chat")}</em>
+        </button>
+      `).join("");
+      matchList.querySelectorAll(".match-card").forEach((button) => {
+        button.addEventListener("click", () => openCompanyChat(button.dataset.companyKey));
+      });
+    }
+
+    async function openCompanyChat(key) {
+      selectedCompanyKey = key;
+      await loadCompany(key);
+      showScreen("chat");
+    }
+
+    async function loadCompany(key) {
+      const company = companies.get(key);
+      if (company?.updates && company?.messages && company?.notes) return company;
+      const response = await fetch(`/api/companies/${encodeURIComponent(key)}`);
+      if (response.ok) {
+        const profile = await response.json();
+        companies.set(key, profile);
+        return profile;
+      }
+      return company;
+    }
+
+    function renderChat() {
+      const company = companies.get(selectedCompanyKey);
+      if (!company) {
+        chatTitle.textContent = "Agent";
+        chatRoot.innerHTML = `<div class="empty-screen">Choose a matched company first.</div>`;
+        return;
+      }
+      chatTitle.textContent = company.name;
+      const messages = Array.isArray(company.messages) ? company.messages : [];
+      const notes = Array.isArray(company.notes) ? company.notes.slice(0, 3) : [];
+      chatRoot.innerHTML = `
+        <div class="chat-company-card">
+          <span>${escapeHtml(initials(company.name))}</span>
+          <div>
+            <strong>${escapeHtml(company.name)}</strong>
+            <p>${escapeHtml(company.summary || company.latestTitle || "Ask the agent about this company.")}</p>
+          </div>
+        </div>
+        <div class="chat-notes">
+          ${notes.map(noteMarkup).join("") || `<p class="muted">Agent summaries will accumulate in this profile.</p>`}
+        </div>
+        <div class="chat-log">
+          ${messages.map(messageMarkup).join("") || `<div class="chat-message assistant">Ask about market, product, traction, valuation, competitors, or risks.</div>`}
+        </div>
+        <form class="chat-compose" data-company-key="${escapeHtml(company.key)}">
+          <input name="message" autocomplete="off" placeholder="Ask about ${escapeHtml(company.name)}">
+          <button class="primary" type="submit">Send</button>
+        </form>
+      `;
+      chatRoot.querySelector(".chat-compose").addEventListener("submit", submitChat);
+      const log = chatRoot.querySelector(".chat-log");
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function updateMarkup(update) {
+      const media = Array.isArray(update.media) && update.media.length
+        ? `<img src="${escapeHtml(update.media[0].url)}" alt="${escapeHtml(update.media[0].alt || update.title)}">`
+        : "";
+      const source = update.url
+        ? `<a href="${escapeHtml(update.url)}" target="_blank" rel="noreferrer">${escapeHtml(update.source)}</a>`
+        : escapeHtml(update.source);
+      return `
+        <article class="profile-update">
+          ${media}
+          <div>
+            <span>${source} · ${escapeHtml(update.time || "")}</span>
+            <h3>${escapeHtml(update.title)}</h3>
+            <p>${escapeHtml(update.content)}</p>
+          </div>
+        </article>
+      `;
+    }
+
+    function noteMarkup(note) {
+      return `
+        <article class="profile-note">
+          <strong>${escapeHtml(note.title || "Agent note")}</strong>
+          <p>${escapeHtml(note.body || "")}</p>
+          <span>${escapeHtml(note.source || "agent")} · ${escapeHtml(note.createdAt || "")}</span>
+        </article>
+      `;
+    }
+
+    function messageMarkup(message) {
+      return `<div class="chat-message ${escapeHtml(message.role)}">${escapeHtml(message.text)}</div>`;
+    }
+
+    async function submitChat(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const input = form.elements.message;
+      const text = input.value.trim();
+      if (!text) return;
+      const key = form.dataset.companyKey;
+      const company = companies.get(key);
+      company.messages = [...(company.messages || []), {role: "user", text}, {role: "assistant", text: "Agent is working..."}];
+      input.value = "";
+      renderChat();
+
+      const response = await fetch(`/api/companies/${encodeURIComponent(key)}/chat`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({message: text}),
+      });
+      const result = response.ok ? await response.json() : {reply: "Chat is unavailable."};
+      if (result.profile) {
+        companies.set(key, result.profile);
+      } else {
+        company.messages = [...(company.messages || []).slice(0, -1), {role: "assistant", text: result.reply}];
+        companies.set(key, company);
+      }
+      renderProfile();
+      renderChat();
+    }
+
+    function temporaryProfileFromCard(card) {
+      if (!card) return null;
+      return {
+        key: card.company?.key || "preview",
+        name: card.company?.name || "Current signal",
+        summary: card.content,
+        latestTitle: card.title,
+        itemCount: 1,
+        previewUpdates: [card],
+      };
+    }
+
+    function showMatchModal(company) {
+      lastMatchKey = company.key;
+      matchModalText.textContent = `${company.name} has been added to your company pool.`;
+      matchModal.hidden = false;
+    }
+
+    function hideMatchModal() {
+      matchModal.hidden = true;
+    }
+
+    function initials(value) {
+      const words = String(value || "?").trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return "?";
+      if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+      return `${words[0][0]}${words[1][0]}`.toUpperCase();
+    }
+
+    document.querySelectorAll("[data-target-screen]").forEach((button) => {
+      button.addEventListener("click", () => showScreen(button.dataset.targetScreen));
+    });
+    rewindButton.addEventListener("click", () => {
+      if (cardIndex > 0 && !busy) {
+        cardIndex -= 1;
+        renderDeck();
+      }
+    });
+    skipButton.addEventListener("click", () => swipe("skipped"));
+    likeButton.addEventListener("click", () => swipe("interested"));
+    comicButton.addEventListener("click", createComicJob);
+    closeMatchModal.addEventListener("click", hideMatchModal);
+    continueSwiping.addEventListener("click", hideMatchModal);
+    openMatchedChat.addEventListener("click", () => {
+      hideMatchModal();
+      if (lastMatchKey) openCompanyChat(lastMatchKey);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (activeScreen === "cards" && event.key === "ArrowLeft") swipe("skipped");
+      if (activeScreen === "cards" && event.key === "ArrowRight") swipe("interested");
+      if (event.key === "Escape") hideMatchModal();
+    });
+
+    renderDeck();
+    renderMatches();
+    renderProfile();
+    showScreen("cards");
+  </script>
 {% endblock %}

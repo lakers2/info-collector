@@ -21,7 +21,7 @@ def _dt(value: datetime | None) -> str | None:
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
-    for key in ("raw_json", "tags", "config_json"):
+    for key in ("raw_json", "tags", "config_json", "result_json"):
         if key in data and data[key]:
             try:
                 data[key] = json.loads(data[key])
@@ -120,6 +120,76 @@ class Database:
                 );
                 CREATE INDEX IF NOT EXISTS idx_twitter_accounts_status ON twitter_accounts(status);
                 CREATE INDEX IF NOT EXISTS idx_twitter_accounts_score ON twitter_accounts(score);
+
+                CREATE TABLE IF NOT EXISTS item_swipes (
+                    item_id INTEGER PRIMARY KEY,
+                    decision TEXT NOT NULL CHECK (decision IN ('interested', 'skipped')),
+                    company_key TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (item_id) REFERENCES items(id)
+                );
+
+                CREATE TABLE IF NOT EXISTS company_matches (
+                    company_key TEXT PRIMARY KEY,
+                    company_name TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    first_item_id INTEGER,
+                    latest_item_id INTEGER,
+                    item_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (first_item_id) REFERENCES items(id),
+                    FOREIGN KEY (latest_item_id) REFERENCES items(id)
+                );
+
+                CREATE TABLE IF NOT EXISTS company_match_items (
+                    company_key TEXT NOT NULL,
+                    item_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (company_key, item_id),
+                    FOREIGN KEY (company_key) REFERENCES company_matches(company_key),
+                    FOREIGN KEY (item_id) REFERENCES items(id)
+                );
+
+                CREATE TABLE IF NOT EXISTS comic_image_jobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id INTEGER NOT NULL,
+                    company_key TEXT NOT NULL,
+                    provider TEXT NOT NULL DEFAULT 'pending',
+                    status TEXT NOT NULL DEFAULT 'waiting_for_provider',
+                    prompt TEXT NOT NULL,
+                    result_json TEXT NOT NULL DEFAULT '{}',
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (item_id) REFERENCES items(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_comic_image_jobs_item_id ON comic_image_jobs(item_id);
+                CREATE INDEX IF NOT EXISTS idx_comic_image_jobs_company_key ON comic_image_jobs(company_key);
+
+                CREATE TABLE IF NOT EXISTS company_chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_key TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+                    content TEXT NOT NULL,
+                    provider TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (company_key) REFERENCES company_matches(company_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_company_chat_messages_company_key
+                    ON company_chat_messages(company_key, created_at);
+
+                CREATE TABLE IF NOT EXISTS company_profile_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_key TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'agent',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (company_key) REFERENCES company_matches(company_key)
+                );
+                CREATE INDEX IF NOT EXISTS idx_company_profile_notes_company_key
+                    ON company_profile_notes(company_key, created_at);
                 """
             )
 
@@ -269,6 +339,293 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [_row_to_dict(row) for row in rows]
+
+    def get_item(self, item_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT i.*, s.name AS source_name
+                FROM items i
+                LEFT JOIN sources s ON s.id = i.source_id
+                WHERE i.id = ?
+                """,
+                (item_id,),
+            ).fetchone()
+        return _row_to_dict(row) if row else None
+
+    def list_swipe_cards(self, *, limit: int = 80) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT i.*, s.name AS source_name
+                FROM items i
+                LEFT JOIN sources s ON s.id = i.source_id
+                LEFT JOIN item_swipes sw ON sw.item_id = i.id
+                WHERE sw.item_id IS NULL
+                ORDER BY COALESCE(i.published_at, i.collected_at) DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+    def record_item_swipe(
+        self,
+        *,
+        item_id: int,
+        decision: str,
+        company_key: str | None = None,
+    ) -> None:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO item_swipes (item_id, decision, company_key, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    decision = excluded.decision,
+                    company_key = excluded.company_key
+                """,
+                (item_id, decision, company_key, now),
+            )
+
+    def upsert_company_match(
+        self,
+        *,
+        company_key: str,
+        company_name: str,
+        item_id: int,
+        summary: str,
+    ) -> bool:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM company_matches WHERE company_key = ?",
+                (company_key,),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO company_matches (
+                    company_key, company_name, summary, first_item_id, latest_item_id,
+                    item_count, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                ON CONFLICT(company_key) DO UPDATE SET
+                    company_name = excluded.company_name,
+                    summary = excluded.summary,
+                    latest_item_id = excluded.latest_item_id,
+                    updated_at = excluded.updated_at
+                """,
+                (company_key, company_name, summary, item_id, item_id, now, now),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO company_match_items (company_key, item_id, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (company_key, item_id, now),
+            )
+            conn.execute(
+                """
+                UPDATE company_matches
+                SET item_count = (
+                    SELECT COUNT(*) FROM company_match_items WHERE company_key = ?
+                )
+                WHERE company_key = ?
+                """,
+                (company_key, company_key),
+            )
+        return exists is None
+
+    def list_company_matches(self, *, limit: int = 80) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT cm.*, i.title AS latest_title, i.author AS latest_author,
+                       i.url AS latest_url, i.published_at AS latest_published_at,
+                       i.collected_at AS latest_collected_at
+                FROM company_matches cm
+                LEFT JOIN items i ON i.id = cm.latest_item_id
+                ORDER BY cm.updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [_row_to_dict(row) for row in rows]
+
+    def get_company_profile(self, company_key: str, *, limit: int = 40) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            profile_row = conn.execute(
+                "SELECT * FROM company_matches WHERE company_key = ?",
+                (company_key,),
+            ).fetchone()
+            if not profile_row:
+                return None
+            item_rows = conn.execute(
+                """
+                SELECT i.*, s.name AS source_name
+                FROM company_match_items cmi
+                JOIN items i ON i.id = cmi.item_id
+                LEFT JOIN sources s ON s.id = i.source_id
+                WHERE cmi.company_key = ?
+                ORDER BY COALESCE(i.published_at, i.collected_at) DESC
+                LIMIT ?
+                """,
+                (company_key, limit),
+            ).fetchall()
+            note_rows = conn.execute(
+                """
+                SELECT *
+                FROM company_profile_notes
+                WHERE company_key = ?
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (company_key, limit),
+            ).fetchall()
+            message_rows = conn.execute(
+                """
+                SELECT *
+                FROM company_chat_messages
+                WHERE company_key = ?
+                ORDER BY created_at ASC
+                LIMIT 80
+                """,
+                (company_key,),
+            ).fetchall()
+        profile = _row_to_dict(profile_row)
+        profile["items"] = [_row_to_dict(row) for row in item_rows]
+        profile["notes"] = [_row_to_dict(row) for row in note_rows]
+        profile["messages"] = [_row_to_dict(row) for row in message_rows]
+        return profile
+
+    def add_company_chat_message(
+        self,
+        *,
+        company_key: str,
+        role: str,
+        content: str,
+        provider: str | None = None,
+    ) -> dict[str, Any]:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO company_chat_messages (company_key, role, content, provider, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (company_key, role, content, provider, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM company_chat_messages WHERE id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        return _row_to_dict(row)
+
+    def add_company_profile_note(
+        self,
+        *,
+        company_key: str,
+        title: str,
+        body: str,
+        source: str = "agent",
+    ) -> dict[str, Any]:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO company_profile_notes (company_key, title, body, source, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (company_key, title[:160], body, source, now),
+            )
+            conn.execute(
+                """
+                UPDATE company_matches
+                SET summary = ?,
+                    updated_at = ?
+                WHERE company_key = ?
+                """,
+                (body[:320], now, company_key),
+            )
+            row = conn.execute(
+                "SELECT * FROM company_profile_notes WHERE id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        return _row_to_dict(row)
+
+    def create_comic_image_job(
+        self,
+        *,
+        item_id: int,
+        company_key: str,
+        prompt: str,
+        provider: str = "pending",
+        status: str = "waiting_for_provider",
+    ) -> dict[str, Any]:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO comic_image_jobs (
+                    item_id, company_key, provider, status, prompt, result_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, '{}', ?, ?)
+                """,
+                (item_id, company_key, provider, status, prompt, now, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM comic_image_jobs WHERE id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        return _row_to_dict(row)
+
+    def update_comic_image_job(
+        self,
+        job_id: int,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        now = _dt(datetime.now(timezone.utc))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE comic_image_jobs
+                SET status = ?,
+                    result_json = COALESCE(?, result_json),
+                    error = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    json_dumps(result) if result is not None else None,
+                    error[:1000] if error else None,
+                    now,
+                    job_id,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM comic_image_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+        return _row_to_dict(row)
+
+    def latest_comic_image_job(self, item_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT *
+                FROM comic_image_jobs
+                WHERE item_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (item_id,),
+            ).fetchone()
+        return _row_to_dict(row) if row else None
 
     def recent_items_for_report(
         self,
